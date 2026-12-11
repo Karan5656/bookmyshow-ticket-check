@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -17,7 +19,7 @@ android {
 
     // One fixed key, kept in this private repo (signing/), so every build is the same
     // app to Android and updates install over each other.
-    val signingProps = java.util.Properties().apply {
+    val signingProps = Properties().apply {
         rootProject.file("signing/signing.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
     }
     val keystoreFile = rootProject.file("signing/ticketwatch.jks").takeIf { it.exists() }
