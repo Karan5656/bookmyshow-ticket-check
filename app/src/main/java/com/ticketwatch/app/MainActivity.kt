@@ -1,7 +1,7 @@
 package com.ticketwatch.app
 
 import android.Manifest
-import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
@@ -117,8 +117,28 @@ class MainActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.openPageButton).setOnClickListener { openPage() }
         findViewById<MaterialButton>(R.id.clearHistory).setOnClickListener { confirmClear() }
 
+        findViewById<MaterialButton>(R.id.notifButton).setOnClickListener {
+            if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+        findViewById<MaterialButton>(R.id.alarmButton).setOnClickListener {
+            if (Build.VERSION.SDK_INT >= 31) {
+                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+            }
+        }
+        findViewById<MaterialButton>(R.id.batteryButton).setOnClickListener {
+            // App info page; on Samsung: Battery › Unrestricted.
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }
+
         refresh()
-        askPermissions()
+        if (Build.VERSION.SDK_INT >= 33 && !notificationsAllowed()) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        refresh()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -299,6 +319,7 @@ class MainActivity : AppCompatActivity() {
         watchButton.text = if (watching) "Stop watching" else "Start watching"
         listOf(urlLayout, dateLayout, cinemaLayout).forEach { it.isEnabled = !watching }
 
+        renderSetup()
         renderHistory()
     }
 
@@ -353,21 +374,24 @@ class MainActivity : AppCompatActivity() {
         .filter { it.isNotBlank() }
         .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
 
-    // ---------- permissions ----------
+    // ---------- setup ----------
 
-    @SuppressLint("BatteryLife")
-    private fun askPermissions() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
-        // Without this, Android may delay checks to save battery.
-        val pm = getSystemService(PowerManager::class.java)
-        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-            startActivity(
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
-            )
-        }
+    private fun notificationsAllowed() = Build.VERSION.SDK_INT < 33 ||
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun exactAlarmsAllowed() = Build.VERSION.SDK_INT < 31 ||
+        getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+
+    private fun batteryUnrestricted() =
+        getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
+    private fun renderSetup() {
+        val n = notificationsAllowed()
+        val a = exactAlarmsAllowed()
+        val b = batteryUnrestricted()
+        findViewById<View>(R.id.rowNotif).visibility = if (n) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.rowAlarm).visibility = if (a) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.rowBattery).visibility = if (b) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.setupCard).visibility = if (n && a && b) View.GONE else View.VISIBLE
     }
 }
