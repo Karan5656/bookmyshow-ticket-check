@@ -15,16 +15,19 @@ android {
         versionName = "1.4"
     }
 
-    // One fixed key (from GitHub secrets) so every build is the same app to Android
-    // and updates install over each other. Falls back to the debug key locally.
-    val keystoreFile = System.getenv("KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.exists() }
+    // One fixed key, kept in this private repo (signing/), so every build is the same
+    // app to Android and updates install over each other.
+    val signingProps = java.util.Properties().apply {
+        rootProject.file("signing/signing.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+    }
+    val keystoreFile = rootProject.file("signing/ticketwatch.jks").takeIf { it.exists() }
     signingConfigs {
         if (keystoreFile != null) {
             create("release") {
                 storeFile = keystoreFile
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
+                storePassword = signingProps.getProperty("storePassword")
+                keyAlias = signingProps.getProperty("keyAlias")
+                keyPassword = signingProps.getProperty("keyPassword")
             }
         }
     }
