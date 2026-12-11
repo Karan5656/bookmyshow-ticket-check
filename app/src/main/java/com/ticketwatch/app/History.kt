@@ -74,5 +74,6 @@ object History {
             if (result.hints.isNotEmpty()) ". Cinemas that day: " + result.hints.joinToString(" · ") else "")
         is CheckResult.Blocked -> Kind.BLOCKED to "BookMyShow showed a bot check"
         is CheckResult.Error -> Kind.ERROR to result.detail
+        CheckResult.Offline -> Kind.ERROR to "No internet connection"
     }
 }

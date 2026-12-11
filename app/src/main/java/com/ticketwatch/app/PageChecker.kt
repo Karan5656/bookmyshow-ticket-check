@@ -2,10 +2,14 @@ package com.ticketwatch.app
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONObject
@@ -25,6 +29,9 @@ sealed class CheckResult {
     data class Blocked(val detail: String) : CheckResult()
 
     data class Error(val detail: String) : CheckResult()
+
+    /** Phone had no internet, so nothing was loaded. */
+    object Offline : CheckResult()
 }
 
 /**
@@ -42,6 +49,10 @@ class PageChecker(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
 
     fun check(url: String, date: String, cinema: String, callback: (CheckResult) -> Unit) {
+        if (!isOnline(context)) {
+            callback(CheckResult.Offline)
+            return
+        }
         val web = WebView(context.applicationContext)
         configure(web)
 
@@ -74,6 +85,13 @@ class PageChecker(private val context: Context) {
 
         var started = false
         web.webViewClient = object : WebViewClient() {
+            // The page itself failed to load (connection dropped, DNS failure, …): report it now
+            // instead of waiting for the timeout.
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (!request.isForMainFrame) return
+                finish(if (!isOnline(context)) CheckResult.Offline
+                       else CheckResult.Error("Couldn't load the page (${error.description})"))
+            }
             override fun onPageFinished(view: WebView, loadedUrl: String) {
                 if (started || done) return
                 started = true
@@ -100,6 +118,12 @@ class PageChecker(private val context: Context) {
 
     companion object {
         private const val TIMEOUT_MS = 70_000L
+
+        fun isOnline(ctx: Context): Boolean {
+            val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return true
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
 
         @SuppressLint("SetJavaScriptEnabled")
         fun configure(web: WebView) {

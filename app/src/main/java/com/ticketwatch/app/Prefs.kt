@@ -39,6 +39,11 @@ class Prefs(context: Context) {
         get() = sp.getLong("nextCheckAt", 0L)
         set(v) = sp.edit().putLong("nextCheckAt", v).apply()
 
+    /** When the last automatic check started; used to spot checks Android delayed. */
+    var lastAutoCheckAt: Long
+        get() = sp.getLong("lastAutoCheckAt", 0L)
+        set(v) = sp.edit().putLong("lastAutoCheckAt", v).apply()
+
     var historyVersion: Long
         get() = sp.getLong("historyVersion", 0L)
         set(v) = sp.edit().putLong("historyVersion", v).apply()

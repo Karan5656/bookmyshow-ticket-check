@@ -291,7 +291,13 @@ class MainActivity : AppCompatActivity() {
         statusPill.backgroundTintList = ColorStateList.valueOf(col).withAlpha(36)
 
         val fmt = DateFormat.getTimeInstance(DateFormat.SHORT)
-        nextCheck.text = if (watching && prefs.nextCheckAt > 0) "Next check ${fmt.format(Date(prefs.nextCheckAt))}" else ""
+        val overdue = watching && prefs.nextCheckAt > 0 && System.currentTimeMillis() > prefs.nextCheckAt + 3 * 60_000L
+        nextCheck.text = when {
+            overdue -> "Check overdue: Android is holding it"
+            watching && prefs.nextCheckAt > 0 -> "Next check ${fmt.format(Date(prefs.nextCheckAt))}"
+            else -> ""
+        }
+        nextCheck.setTextColor(color(if (overdue) R.color.warn else R.color.text_secondary))
 
         // Headline: movie, city, date, cinema
         val link = urlInput.text?.toString().orEmpty().ifBlank { prefs.url }

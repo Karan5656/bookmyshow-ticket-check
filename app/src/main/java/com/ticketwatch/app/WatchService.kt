@@ -7,6 +7,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -21,6 +23,8 @@ import java.util.Date
 class WatchService : Service() {
 
     private var checking = false
+    private var checkStartedAt = 0L
+    private var waitingForNetwork: ConnectivityManager.NetworkCallback? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -31,6 +35,7 @@ class WatchService : Service() {
 
         when (intent?.action) {
             ACTION_STOP -> {
+                stopWaitingForNetwork()
                 stopWatching(this)
                 stopSelf()
                 return START_NOT_STICKY
@@ -58,8 +63,21 @@ class WatchService : Service() {
     private fun runCheck(prefs: Prefs) {
         // Always line up the next check first, so one failed check never stops the watch.
         scheduleNext(this, INTERVAL_MS)
-        if (checking) return
+        val now = System.currentTimeMillis()
+        // A check normally finishes within ~70 s; never let a stuck one block later checks.
+        if (checking && now - checkStartedAt < 2 * 60_000L) return
         checking = true
+        checkStartedAt = now
+        stopWaitingForNetwork()
+
+        // Note in the history when Android held a check back for a long time.
+        val last = prefs.lastAutoCheckAt
+        if (last > 0 && now - last > INTERVAL_MS + 5 * 60_000L) {
+            val mins = (now - last) / 60_000L
+            History.add(this, Kind.BLOCKED, "No check for $mins min: Android paused the app to save battery. " +
+                "Allow \"Alarms & reminders\" and set Battery to Unrestricted to avoid this.", false, prefs.date)
+        }
+        prefs.lastAutoCheckAt = now
 
         val wl = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TicketWatch:check")
@@ -106,9 +124,43 @@ class WatchService : Service() {
                     }
                 }
                 is CheckResult.Error -> setStatus(prefs, "$msg. Will retry.")
+                CheckResult.Offline -> {
+                    setStatus(prefs, "$msg. Will check again when you're back online.")
+                    checkWhenOnline()
+                }
             }
             if (wl.isHeld) wl.release()
         }
+    }
+
+    /** Runs a check as soon as the phone is online again, instead of waiting up to 10 min. */
+    private fun checkWhenOnline() {
+        if (waitingForNetwork != null) return
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                android.os.Handler(mainLooper).postDelayed({
+                    if (waitingForNetwork === this && Prefs(this@WatchService).watching) {
+                        stopWaitingForNetwork()
+                        History.add(this@WatchService, Kind.INFO, "Back online, checking now", false, Prefs(this@WatchService).date)
+                        send(this@WatchService, ACTION_CHECK)
+                    }
+                }, 5_000L) // give the connection a moment to settle
+            }
+        }
+        waitingForNetwork = cb
+        cm.registerDefaultNetworkCallback(cb)
+    }
+
+    private fun stopWaitingForNetwork() {
+        val cb = waitingForNetwork ?: return
+        waitingForNetwork = null
+        runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb) }
+    }
+
+    override fun onDestroy() {
+        stopWaitingForNetwork()
+        super.onDestroy()
     }
 
     private fun setStatus(prefs: Prefs, text: String) {
@@ -149,6 +201,7 @@ class WatchService : Service() {
         fun stopWatching(ctx: Context) {
             Prefs(ctx).watching = false
             Prefs(ctx).nextCheckAt = 0L
+            Prefs(ctx).lastAutoCheckAt = 0L
             ctx.getSystemService(AlarmManager::class.java).cancel(alarmIntent(ctx))
         }
     }
