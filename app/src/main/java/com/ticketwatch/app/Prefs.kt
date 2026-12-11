@@ -27,6 +27,28 @@ class Prefs(context: Context) {
         get() = sp.getString("lastStatus", "") ?: ""
         set(v) = sp.edit().putString("lastStatus", v).apply()
 
+    var lastKind: String
+        get() = sp.getString("lastKind", "") ?: ""
+        set(v) = sp.edit().putString("lastKind", v).apply()
+
+    var lastCheckAt: Long
+        get() = sp.getLong("lastCheckAt", 0L)
+        set(v) = sp.edit().putLong("lastCheckAt", v).apply()
+
+    var nextCheckAt: Long
+        get() = sp.getLong("nextCheckAt", 0L)
+        set(v) = sp.edit().putLong("nextCheckAt", v).apply()
+
+    var historyVersion: Long
+        get() = sp.getLong("historyVersion", 0L)
+        set(v) = sp.edit().putLong("historyVersion", v).apply()
+
+    fun registerListener(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
+        sp.registerOnSharedPreferenceChangeListener(l)
+
+    fun unregisterListener(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
+        sp.unregisterOnSharedPreferenceChangeListener(l)
+
     var blockedStreak: Int
         get() = sp.getInt("blockedStreak", 0)
         set(v) = sp.edit().putInt("blockedStreak", v).apply()

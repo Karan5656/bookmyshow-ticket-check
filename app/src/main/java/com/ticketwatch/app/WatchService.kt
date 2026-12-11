@@ -65,10 +65,12 @@ class WatchService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TicketWatch:check")
         wl.acquire(90_000L)
 
-        val time0 = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
         val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(Date())
         if (prefs.date < today) {
-            prefs.lastStatus = "Stopped at $time0: ${PageChecker.pretty(prefs.date)} has passed."
+            val msg = "${PageChecker.pretty(prefs.date)} has passed, stopped watching"
+            History.add(this, Kind.INFO, msg, false, prefs.date)
+            prefs.lastKind = Kind.INFO.name
+            prefs.lastStatus = msg
             checking = false
             stopWatching(this)
             stopSelf()
@@ -79,10 +81,13 @@ class WatchService : Service() {
 
         PageChecker(this).check(target, prefs.date, prefs.cinema) { result ->
             checking = false
-            val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
+            val (kind, msg) = History.describe(result)
+            History.add(this, kind, msg, false, prefs.date)
+            prefs.lastCheckAt = System.currentTimeMillis()
+            prefs.lastKind = kind.name
             when (result) {
                 is CheckResult.Open -> {
-                    prefs.lastStatus = "OPEN (found $time): ${result.summary}"
+                    prefs.lastStatus = msg
                     prefs.blockedStreak = 0
                     Notifications.bookingOpen(this, PageChecker.pretty(prefs.date), prefs.cinema, result.summary, target)
                     stopWatching(this)
@@ -90,17 +95,17 @@ class WatchService : Service() {
                 }
                 is CheckResult.NotOpen -> {
                     prefs.blockedStreak = 0
-                    setStatus(prefs, "Checked at $time: ${result.reason}. Next check in 10 min.")
+                    setStatus(prefs, msg)
                 }
                 is CheckResult.Blocked -> {
                     prefs.blockedStreak = prefs.blockedStreak + 1
-                    setStatus(prefs, "Checked at $time: BookMyShow showed a bot check. Will retry.")
+                    setStatus(prefs, "$msg. Will retry.")
                     if (prefs.blockedStreak == 3) {
                         Notifications.problem(this, "BookMyShow has blocked the last 3 checks. " +
-                            "Open Ticket Watch and tap Check now; solving the check there usually fixes it.")
+                            "Open Ticket Watch, tap Open page and let the page load once; that usually fixes it.")
                     }
                 }
-                is CheckResult.Error -> setStatus(prefs, "Checked at $time: ${result.detail}. Will retry.")
+                is CheckResult.Error -> setStatus(prefs, "$msg. Will retry.")
             }
             if (wl.isHeld) wl.release()
         }
@@ -108,8 +113,9 @@ class WatchService : Service() {
 
     private fun setStatus(prefs: Prefs, text: String) {
         prefs.lastStatus = text
+        val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
         getSystemService(NotificationManager::class.java)
-            .notify(Notifications.ID_STATUS, Notifications.status(this, text))
+            .notify(Notifications.ID_STATUS, Notifications.status(this, "$time · $text"))
     }
 
     companion object {
@@ -131,6 +137,7 @@ class WatchService : Service() {
         fun scheduleNext(ctx: Context, delayMs: Long) {
             val am = ctx.getSystemService(AlarmManager::class.java)
             val at = SystemClock.elapsedRealtime() + delayMs
+            Prefs(ctx).nextCheckAt = System.currentTimeMillis() + delayMs
             val canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
             if (canExact) {
                 am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, alarmIntent(ctx))
@@ -141,6 +148,7 @@ class WatchService : Service() {
 
         fun stopWatching(ctx: Context) {
             Prefs(ctx).watching = false
+            Prefs(ctx).nextCheckAt = 0L
             ctx.getSystemService(AlarmManager::class.java).cancel(alarmIntent(ctx))
         }
     }
