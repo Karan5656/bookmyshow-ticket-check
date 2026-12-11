@@ -44,15 +44,16 @@ object Notifications {
             .setContentIntent(openAppIntent(ctx))
             .build()
 
-    fun bookingOpen(ctx: Context, cinema: String, url: String) {
+    fun bookingOpen(ctx: Context, prettyDate: String, cinema: String, summary: String, url: String) {
         val open = PendingIntent.getActivity(
             ctx, 1, Intent(Intent.ACTION_VIEW, Uri.parse(url)),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val n = Notification.Builder(ctx, CH_ALERT)
             .setSmallIcon(R.drawable.ic_ticket)
-            .setContentTitle("Booking is OPEN!")
-            .setContentText("$cinema is now taking bookings. Tap to book.")
+            .setContentTitle(if (cinema.isBlank()) "Tickets for $prettyDate are ON SALE!" else "$cinema is open for $prettyDate!")
+            .setContentText("$summary. Tap to book.")
+            .setStyle(Notification.BigTextStyle().bigText("$summary. Tap to book."))
             .setCategory(Notification.CATEGORY_ALARM)
             .setAutoCancel(true)
             .setContentIntent(open)

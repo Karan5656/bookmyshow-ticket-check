@@ -14,9 +14,10 @@ class Prefs(context: Context) {
         get() = sp.getString("cinema", "") ?: ""
         set(v) = sp.edit().putString("cinema", v).apply()
 
-    var onlyDate: Boolean
-        get() = sp.getBoolean("onlyDate", false)
-        set(v) = sp.edit().putBoolean("onlyDate", v).apply()
+    /** Show date to watch, yyyyMMdd. */
+    var date: String
+        get() = sp.getString("date", "") ?: ""
+        set(v) = sp.edit().putString("date", v).apply()
 
     var watching: Boolean
         get() = sp.getBoolean("watching", false)

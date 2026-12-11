@@ -16,7 +16,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
-import android.widget.CheckBox
+import android.app.DatePickerDialog
 import android.widget.EditText
 import android.widget.TextView
 
@@ -25,7 +25,7 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var urlInput: EditText
     private lateinit var cinemaInput: EditText
-    private lateinit var onlyDate: CheckBox
+    private lateinit var dateButton: Button
     private lateinit var status: TextView
     private lateinit var watchButton: Button
     private lateinit var web: WebView
@@ -39,7 +39,7 @@ class MainActivity : Activity() {
 
         urlInput = findViewById(R.id.urlInput)
         cinemaInput = findViewById(R.id.cinemaInput)
-        onlyDate = findViewById(R.id.onlyDate)
+        dateButton = findViewById(R.id.dateButton)
         status = findViewById(R.id.statusText)
         watchButton = findViewById(R.id.watchButton)
         web = findViewById(R.id.webView)
@@ -52,13 +52,14 @@ class MainActivity : Activity() {
             }
             override fun onPageFinished(view: WebView, url: String) {
                 // Keep the box in step with the page you browsed to, so "Watch" watches it.
-                if (url.contains("bookmyshow.com")) urlInput.setText(url)
+                if (url.contains("bookmyshow.com/movies/")) urlInput.setText(url)
             }
         }
 
         urlInput.setText(prefs.url)
         cinemaInput.setText(prefs.cinema)
-        onlyDate.isChecked = prefs.onlyDate
+        showDate()
+        dateButton.setOnClickListener { pickDate() }
         handleShare(intent)
 
         findViewById<Button>(R.id.goButton).setOnClickListener { openTyped() }
@@ -106,23 +107,28 @@ class MainActivity : Activity() {
         val u = urlInput.text.toString().trim()
         val c = cinemaInput.text.toString().trim()
         if (!u.contains("bookmyshow.com")) { status.text = "Paste or open a BookMyShow link first."; return false }
-        if (c.length < 3) { status.text = "Type the cinema name first."; return false }
+        if (PageChecker.linkForDate(u, "20000101") == null) {
+            status.text = "That doesn't look like a BookMyShow movie link (it should contain /movies/<city>/<movie>/…/ET…)."
+            return false
+        }
+        if (prefs.date.isBlank()) { status.text = "Pick the date you want to watch first."; pickDate(); return false }
         prefs.url = u
         prefs.cinema = c
-        prefs.onlyDate = onlyDate.isChecked
         return true
     }
 
     private fun checkNow() {
         if (!saveInputs()) return
         status.text = "Checking… (takes about 10 seconds)"
-        PageChecker(this).check(prefs.url, prefs.cinema, prefs.onlyDate) { r ->
+        val target = PageChecker.linkForDate(prefs.url, prefs.date) ?: prefs.url
+        web.loadUrl(target)
+        PageChecker(this).check(target, prefs.date, prefs.cinema) { r ->
             status.text = when (r) {
-                is CheckResult.Open -> "Booking is OPEN. Found: \"${r.snippet}\""
+                is CheckResult.Open -> "ON SALE now: ${r.summary}"
                 is CheckResult.NotOpen -> buildString {
-                    append("Not open: ${r.reason}.")
+                    append("Not yet: ${r.reason}.")
                     if (r.hints.isNotEmpty()) {
-                        append("\nSimilar names on the page (copy the exact one if it's your cinema):\n• ")
+                        append("\nCinemas showing that day (copy the exact name if yours is listed):\n• ")
                         append(r.hints.joinToString("\n• "))
                     }
                 }
@@ -142,10 +148,28 @@ class MainActivity : Activity() {
             if (!saveInputs()) return
             prefs.watching = true
             prefs.blockedStreak = 0
-            prefs.lastStatus = "Watching \"${prefs.cinema}\". First check running now."
+            val where = if (prefs.cinema.isBlank()) "any cinema" else "\"${prefs.cinema}\""
+            prefs.lastStatus = "Watching ${PageChecker.pretty(prefs.date)} at $where. First check running now."
             WatchService.send(this, WatchService.ACTION_START)
         }
         refresh()
+    }
+
+    private fun showDate() {
+        dateButton.text = if (prefs.date.isBlank()) "Pick date" else PageChecker.pretty(prefs.date) + " " + prefs.date.substring(0, 4)
+    }
+
+    private fun pickDate() {
+        val cal = java.util.Calendar.getInstance()
+        if (prefs.date.length == 8) {
+            cal.set(prefs.date.substring(0, 4).toInt(), prefs.date.substring(4, 6).toInt() - 1, prefs.date.substring(6, 8).toInt())
+        }
+        val dlg = DatePickerDialog(this, { _, y, m, d ->
+            prefs.date = String.format(java.util.Locale.US, "%04d%02d%02d", y, m + 1, d)
+            showDate()
+        }, cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH), cal.get(java.util.Calendar.DAY_OF_MONTH))
+        dlg.datePicker.minDate = System.currentTimeMillis() - 1000
+        dlg.show()
     }
 
     private fun refresh() {

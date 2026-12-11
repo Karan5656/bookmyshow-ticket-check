@@ -65,14 +65,26 @@ class WatchService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TicketWatch:check")
         wl.acquire(90_000L)
 
-        PageChecker(this).check(prefs.url, prefs.cinema, prefs.onlyDate) { result ->
+        val time0 = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
+        val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(Date())
+        if (prefs.date < today) {
+            prefs.lastStatus = "Stopped at $time0: ${PageChecker.pretty(prefs.date)} has passed."
+            checking = false
+            stopWatching(this)
+            stopSelf()
+            if (wl.isHeld) wl.release()
+            return
+        }
+        val target = PageChecker.linkForDate(prefs.url, prefs.date) ?: prefs.url
+
+        PageChecker(this).check(target, prefs.date, prefs.cinema) { result ->
             checking = false
             val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
             when (result) {
                 is CheckResult.Open -> {
-                    prefs.lastStatus = "OPEN at $time: ${result.snippet}"
+                    prefs.lastStatus = "OPEN (found $time): ${result.summary}"
                     prefs.blockedStreak = 0
-                    Notifications.bookingOpen(this, prefs.cinema, result.finalUrl.ifBlank { prefs.url })
+                    Notifications.bookingOpen(this, PageChecker.pretty(prefs.date), prefs.cinema, result.summary, target)
                     stopWatching(this)
                     stopSelf()
                 }
