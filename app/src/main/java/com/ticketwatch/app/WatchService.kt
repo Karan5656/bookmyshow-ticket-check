@@ -1,0 +1,135 @@
+package com.ticketwatch.app
+
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import java.text.DateFormat
+import java.util.Date
+
+/**
+ * Foreground service that keeps the app alive while watching. A 10-minute exact alarm
+ * (allowed to fire in Doze) wakes it up to run one check.
+ */
+class WatchService : Service() {
+
+    private var checking = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Notifications.createChannels(this)
+        val prefs = Prefs(this)
+        goForeground(prefs.lastStatus.ifBlank { "Starting…" })
+
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopWatching(this)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_START, ACTION_CHECK, null -> {
+                if (!prefs.watching || prefs.url.isBlank()) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                runCheck(prefs)
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun goForeground(text: String) {
+        val n = Notifications.status(this, text)
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(Notifications.ID_STATUS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(Notifications.ID_STATUS, n)
+        }
+    }
+
+    private fun runCheck(prefs: Prefs) {
+        // Always line up the next check first, so one failed check never stops the watch.
+        scheduleNext(this, INTERVAL_MS)
+        if (checking) return
+        checking = true
+
+        val wl = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TicketWatch:check")
+        wl.acquire(90_000L)
+
+        PageChecker(this).check(prefs.url, prefs.cinema, prefs.onlyDate) { result ->
+            checking = false
+            val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
+            when (result) {
+                is CheckResult.Open -> {
+                    prefs.lastStatus = "OPEN at $time: ${result.snippet}"
+                    prefs.blockedStreak = 0
+                    Notifications.bookingOpen(this, prefs.cinema, result.finalUrl.ifBlank { prefs.url })
+                    stopWatching(this)
+                    stopSelf()
+                }
+                is CheckResult.NotOpen -> {
+                    prefs.blockedStreak = 0
+                    setStatus(prefs, "Checked at $time: ${result.reason}. Next check in 10 min.")
+                }
+                is CheckResult.Blocked -> {
+                    prefs.blockedStreak = prefs.blockedStreak + 1
+                    setStatus(prefs, "Checked at $time: BookMyShow showed a bot check. Will retry.")
+                    if (prefs.blockedStreak == 3) {
+                        Notifications.problem(this, "BookMyShow has blocked the last 3 checks. " +
+                            "Open Ticket Watch and tap Check now; solving the check there usually fixes it.")
+                    }
+                }
+                is CheckResult.Error -> setStatus(prefs, "Checked at $time: ${result.detail}. Will retry.")
+            }
+            if (wl.isHeld) wl.release()
+        }
+    }
+
+    private fun setStatus(prefs: Prefs, text: String) {
+        prefs.lastStatus = text
+        getSystemService(NotificationManager::class.java)
+            .notify(Notifications.ID_STATUS, Notifications.status(this, text))
+    }
+
+    companion object {
+        const val ACTION_START = "start"
+        const val ACTION_CHECK = "check"
+        const val ACTION_STOP = "stop"
+        private const val INTERVAL_MS = 10 * 60 * 1000L
+
+        fun send(ctx: Context, action: String) {
+            ctx.startForegroundService(Intent(ctx, WatchService::class.java).setAction(action))
+        }
+
+        private fun alarmIntent(ctx: Context): PendingIntent =
+            PendingIntent.getBroadcast(
+                ctx, 0, Intent(ctx, AlarmReceiver::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+
+        fun scheduleNext(ctx: Context, delayMs: Long) {
+            val am = ctx.getSystemService(AlarmManager::class.java)
+            val at = SystemClock.elapsedRealtime() + delayMs
+            val canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+            if (canExact) {
+                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, alarmIntent(ctx))
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, alarmIntent(ctx))
+            }
+        }
+
+        fun stopWatching(ctx: Context) {
+            Prefs(ctx).watching = false
+            ctx.getSystemService(AlarmManager::class.java).cancel(alarmIntent(ctx))
+        }
+    }
+}
