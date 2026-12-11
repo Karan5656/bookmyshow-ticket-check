@@ -1,5 +1,7 @@
 package com.ticketwatch.app
 
+import android.app.Activity
+import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.View
@@ -19,6 +21,13 @@ class BrowserActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
 
+    /** Last BookMyShow movie page you were on; handed back to the main screen. */
+    private var lastMovieUrl: String? = null
+
+    private fun track(url: String?) {
+        if (url != null && PageChecker.linkForDate(url, "20000101") != null) lastMovieUrl = url
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_browser)
@@ -36,7 +45,12 @@ class BrowserActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 progress.visibility = View.VISIBLE
             }
+            // BookMyShow changes pages without full reloads; this still sees every new URL.
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                track(url)
+            }
             override fun onPageFinished(view: WebView, url: String) {
+                track(url)
                 progress.visibility = View.GONE
                 toolbar.title = view.title?.takeIf { it.isNotBlank() } ?: "BookMyShow"
             }
@@ -47,6 +61,18 @@ class BrowserActivity : AppCompatActivity() {
             }
         })
         web.loadUrl(intent.getStringExtra(EXTRA_URL) ?: "https://in.bookmyshow.com/")
+    }
+
+    /** Same movie page ignoring date and query, so just opening and closing changes nothing. */
+    private fun key(url: String?): String? =
+        url?.let { PageChecker.linkForDate(it.substringBefore('?').substringBefore('#'), "00000000") }
+
+    override fun finish() {
+        val last = lastMovieUrl
+        if (last != null && key(last) != key(intent.getStringExtra(EXTRA_URL))) {
+            setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_URL, last))
+        }
+        super.finish()
     }
 
     override fun onDestroy() {

@@ -16,7 +16,9 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.snackbar.Snackbar
 import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.datepicker.CalendarConstraints
@@ -55,6 +57,24 @@ class MainActivity : AppCompatActivity() {
     private lateinit var historyCount: TextView
 
     private var manualChecking = false
+
+    // The browser screen hands back the movie page you ended up on.
+    private val browserLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val url = res.data?.getStringExtra(BrowserActivity.EXTRA_URL) ?: return@registerForActivityResult
+        val current = urlInput.text?.toString()?.trim().orEmpty()
+        if (url == current) return@registerForActivityResult
+        val root = findViewById<View>(android.R.id.content)
+        if (prefs.watching) {
+            Snackbar.make(root, "Stop watching to switch to the page you opened", Snackbar.LENGTH_LONG).show()
+            return@registerForActivityResult
+        }
+        urlInput.setText(url)
+        urlLayout.error = null
+        refresh()
+        Snackbar.make(root, "Link updated from the page you opened", Snackbar.LENGTH_LONG)
+            .setAction("Undo") { urlInput.setText(current); refresh() }
+            .show()
+    }
 
     // Kept as a field: SharedPreferences only holds listeners weakly.
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -208,7 +228,7 @@ class MainActivity : AppCompatActivity() {
         val u = urlInput.text?.toString()?.trim().orEmpty()
         val target = if (prefs.date.isNotBlank()) PageChecker.linkForDate(u, prefs.date) else null
         val url = target ?: u.ifBlank { "https://in.bookmyshow.com/" }
-        startActivity(Intent(this, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, url))
+        browserLauncher.launch(Intent(this, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, url))
     }
 
     private fun confirmClear() {
